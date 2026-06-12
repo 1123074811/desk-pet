@@ -18,6 +18,8 @@ const api = {
   storeSet: (key: string, value: unknown): void => ipcRenderer.send('store:set', key, value),
   reportPlayerState: (state: { playing: boolean; title?: string }): void =>
     ipcRenderer.send('player:state', state),
+  loadLyrics: (audioPath: string): Promise<Uint8Array | null> =>
+    ipcRenderer.invoke('lyrics:load', audioPath),
   onPlayerCmd: (cb: (cmd: { type: string }) => void): void => {
     ipcRenderer.on('player:cmd', (_e, cmd) => cb(cmd))
   },

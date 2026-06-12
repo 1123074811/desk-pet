@@ -21,6 +21,25 @@ body {
   height: 640px;
 }
 
+#lyric {
+  position: absolute;
+  top: 168px;
+  left: 8px;
+  right: 8px;
+  z-index: 5;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  text-shadow:
+    0 0 6px rgba(255, 126, 182, 0.9),
+    0 1px 4px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #panel {
   position: absolute;
   top: 10px;

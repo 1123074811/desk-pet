@@ -9,16 +9,55 @@ function fmt(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
+export interface MusicSink {
+  levels: (bass: number, energy: number, playing: boolean) => void
+  beat: (strength: number) => void
+}
+
 export interface Player {
   togglePanel: () => void
   isPanelVisible: () => boolean
   getPanelRect: () => DOMRect | null
 }
 
-export async function initPlayer(): Promise<Player> {
+interface LyricLine {
+  time: number
+  text: string
+}
+
+function decodeLrc(bytes: Uint8Array): string {
+  const utf8 = new TextDecoder('utf-8').decode(bytes)
+  // 大量替换字符说明不是 UTF-8，按 GBK 重新解码（国内歌词文件常见）
+  if ((utf8.match(/�/g) || []).length > 2) {
+    try {
+      return new TextDecoder('gbk').decode(bytes)
+    } catch {
+      return utf8
+    }
+  }
+  return utf8
+}
+
+function parseLrc(text: string): LyricLine[] {
+  const lines: LyricLine[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const tags = [...raw.matchAll(/\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)]
+    if (!tags.length) continue
+    const content = raw.replace(/\[[^\]]*\]/g, '').trim()
+    if (!content) continue
+    for (const m of tags) {
+      const ms = m[3] ? Number(m[3].padEnd(3, '0')) : 0
+      lines.push({ time: Number(m[1]) * 60 + Number(m[2]) + ms / 1000, text: content })
+    }
+  }
+  return lines.sort((a, b) => a.time - b.time)
+}
+
+export async function initPlayer(sink: MusicSink): Promise<Player> {
   const api = window.petApi
   const panel = $('#panel'.slice(1))
   const audio = new Audio()
+  audio.crossOrigin = 'anonymous'
 
   let tracks: Track[] = (await api.storeGet<Track[]>('playlist')) ?? []
   let index = (await api.storeGet<number>('currentIndex')) ?? 0
@@ -37,6 +76,76 @@ export async function initPlayer(): Promise<Player> {
 
   audio.volume = ((await api.storeGet<number>('volume')) ?? 70) / 100
   elVolume.value = String(Math.round(audio.volume * 100))
+
+  // ---------- Web Audio 频谱分析 → 节拍/能量 ----------
+  const actx = new AudioContext()
+  const srcNode = actx.createMediaElementSource(audio)
+  const analyser = actx.createAnalyser()
+  analyser.fftSize = 256
+  analyser.smoothingTimeConstant = 0.5
+  srcNode.connect(analyser)
+  analyser.connect(actx.destination)
+  const freqData = new Uint8Array(analyser.frequencyBinCount)
+  const bassHistory: number[] = []
+  let lastBeat = 0
+
+  function analyse(): void {
+    requestAnimationFrame(analyse)
+    if (audio.paused) {
+      sink.levels(0, 0, false)
+      return
+    }
+    analyser.getByteFrequencyData(freqData)
+    let bassSum = 0
+    for (let i = 1; i <= 8; i++) bassSum += freqData[i]
+    const bass = bassSum / 8 / 255
+    let total = 0
+    for (let i = 0; i < freqData.length; i++) total += freqData[i]
+    const energy = total / freqData.length / 255
+    sink.levels(bass, energy, true)
+    // 开发诊断用
+    ;(window as { __lastLevels?: object }).__lastLevels = { bass, energy }
+
+    // 节拍检测：低频能量显著高于近期均值
+    bassHistory.push(bass)
+    if (bassHistory.length > 43) bassHistory.shift()
+    const avg = bassHistory.reduce((a, b) => a + b, 0) / bassHistory.length
+    const now = performance.now()
+    if (bass > avg * 1.35 && bass > 0.15 && now - lastBeat > 250) {
+      lastBeat = now
+      sink.beat(Math.min(1, (bass - avg) * 3))
+    }
+  }
+  analyse()
+
+  // ---------- 歌词 ----------
+  const elLyric = $('lyric')
+  let lyrics: LyricLine[] = []
+  let lyricIdx = -1
+
+  async function loadLyrics(audioPath: string): Promise<void> {
+    lyrics = []
+    lyricIdx = -1
+    elLyric.textContent = ''
+    const bytes = await api.loadLyrics(audioPath)
+    if (bytes) {
+      lyrics = parseLrc(decodeLrc(bytes))
+    }
+  }
+
+  function syncLyric(): void {
+    if (!lyrics.length) return
+    const t = audio.currentTime
+    let idx = -1
+    for (let i = 0; i < lyrics.length; i++) {
+      if (lyrics[i].time <= t) idx = i
+      else break
+    }
+    if (idx !== lyricIdx) {
+      lyricIdx = idx
+      elLyric.textContent = idx >= 0 ? lyrics[idx].text : ''
+    }
+  }
 
   function reportState(): void {
     api.reportPlayerState({
@@ -87,6 +196,7 @@ export async function initPlayer(): Promise<Player> {
       audio.play().catch((err) => console.error('播放失败', err))
     }
     updateNowPlaying()
+    loadLyrics(t.path)
     api.storeSet('currentIndex', index)
   }
 
@@ -109,10 +219,13 @@ export async function initPlayer(): Promise<Player> {
   // --- 事件绑定 ---
   audio.addEventListener('play', () => {
     elToggle.textContent = '⏸'
+    actx.resume().catch(() => {})
     reportState()
   })
   audio.addEventListener('pause', () => {
     elToggle.textContent = '▶'
+    elLyric.textContent = ''
+    lyricIdx = -1
     reportState()
   })
   audio.addEventListener('ended', () => step(1))
@@ -122,6 +235,7 @@ export async function initPlayer(): Promise<Player> {
     }
     elTimeCur.textContent = fmt(audio.currentTime)
     elTimeTotal.textContent = fmt(audio.duration)
+    syncLyric()
   })
 
   elToggle.addEventListener('click', toggle)

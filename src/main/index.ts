@@ -8,7 +8,8 @@ import {
   protocol,
   net,
   nativeImage,
-  screen
+  screen,
+  globalShortcut
 } from 'electron'
 import { join, extname, basename } from 'path'
 import { pathToFileURL } from 'url'
@@ -100,6 +101,23 @@ function createWindow(): void {
 
   win.once('ready-to-show', () => win?.show())
 
+  // 开发诊断：PET_MUSICTEST=1 时自动播放测试音频，验证频谱分析与歌词
+  if (process.env.PET_MUSICTEST) {
+    setTimeout(() => sendPlayerCmd('toggle'), 5000)
+    setTimeout(async () => {
+      if (!win) return
+      const diag = await win.webContents.executeJavaScript(
+        `JSON.stringify({levels: window.__lastLevels || null,` +
+          `lyric: document.getElementById('lyric').textContent,` +
+          `paused: document.querySelector('audio') ? 'n/a' : 'no-el'})`
+      )
+      console.log('[musictest]', diag)
+      const img = await win.webContents.capturePage()
+      await fsp.writeFile(join(app.getAppPath(), 'shot.png'), img.toPNG())
+      console.log('shot saved')
+    }, 10000)
+  }
+
   // 开发诊断：PET_AUDIOTEST=1 时测试 media 协议音频播放
   if (process.env.PET_AUDIOTEST) {
     setTimeout(async () => {
@@ -163,6 +181,15 @@ function buildTrayMenu(): Menu {
     { label: '上一首', click: () => sendPlayerCmd('prev') },
     { label: '下一首', click: () => sendPlayerCmd('next') },
     { label: '打开播放面板', click: () => sendPlayerCmd('panel') },
+    { type: 'separator' },
+    {
+      label: '开机自启',
+      type: 'checkbox',
+      checked: app.getLoginItemSettings().openAtLogin,
+      click: (item) => {
+        app.setLoginItemSettings({ openAtLogin: item.checked })
+      }
+    },
     { type: 'separator' },
     { label: '退出', click: () => app.quit() }
   ])
@@ -274,22 +301,76 @@ function registerIpc(): void {
     tray?.setContextMenu(buildTrayMenu())
   })
 
+  // 读取与音频同名的 .lrc 歌词文件，返回原始字节（编码在渲染进程识别）
+  ipcMain.handle('lyrics:load', async (_e, audioPath: string) => {
+    const lrc = audioPath.replace(/\.[^.]+$/, '.lrc')
+    try {
+      const buf = await fsp.readFile(lrc)
+      return new Uint8Array(buf)
+    } catch {
+      return null
+    }
+  })
+
   ipcMain.on('app:quit', () => app.quit())
 }
 
-app.whenReady().then(() => {
-  protocol.handle('media', (request) => {
-    const filePath = decodeURIComponent(request.url.slice('media://local/'.length))
-    return net.fetch(pathToFileURL(filePath).toString())
+function registerShortcuts(): void {
+  const bindings: [string, string][] = [
+    ['CommandOrControl+Alt+P', 'toggle'],
+    ['CommandOrControl+Alt+Left', 'prev'],
+    ['CommandOrControl+Alt+Right', 'next'],
+    ['MediaPlayPause', 'toggle'],
+    ['MediaPreviousTrack', 'prev'],
+    ['MediaNextTrack', 'next']
+  ]
+  for (const [accel, cmd] of bindings) {
+    try {
+      globalShortcut.register(accel, () => sendPlayerCmd(cmd))
+    } catch {
+      // 被其他程序占用时跳过
+    }
+  }
+  globalShortcut.register('CommandOrControl+Alt+H', () => {
+    if (!win) return
+    if (win.isVisible()) win.hide()
+    else win.show()
+    tray?.setContextMenu(buildTrayMenu())
   })
+}
+
+app.whenReady().then(() => {
+  // CORS 头是必须的：缺少它时 Web Audio 的 MediaElementSource 会被视为
+  // 跨域污染源，AnalyserNode 只能读到静音数据；Range 转发用于进度拖动
+  protocol.handle('media', async (request) => {
+    const filePath = decodeURIComponent(request.url.slice('media://local/'.length))
+    const headers: Record<string, string> = {}
+    const range = request.headers.get('range')
+    if (range) headers['range'] = range
+    const res = await net.fetch(pathToFileURL(filePath).toString(), { headers })
+    const h = new Headers(res.headers)
+    h.set('Access-Control-Allow-Origin', '*')
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h })
+  })
+
+  if (process.env.PET_MUSICTEST) {
+    const t = join(app.getAppPath(), 'test-assets', 'test.wav')
+    store.set('playlist', [{ path: t, title: '测试音轨', artist: 'diag', duration: 10 }])
+    store.set('currentIndex', 0)
+  }
 
   registerIpc()
   createWindow()
   createTray()
+  registerShortcuts()
 
   app.on('second-instance', () => {
     win?.show()
   })
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
 })
 
 app.on('window-all-closed', () => {

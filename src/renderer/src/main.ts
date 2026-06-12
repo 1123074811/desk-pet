@@ -45,9 +45,12 @@ async function bootstrap(): Promise<void> {
     }
   })
 
-  player = await initPlayer()
   pet = await initPet(() => {
     // 点击宠物的额外反馈（预留：聊天气泡等）
+  })
+  player = await initPlayer({
+    levels: (bass, energy, playing) => pet?.setMusicLevels(bass, energy, playing),
+    beat: (strength) => pet?.onBeat(strength)
   })
 }
 
