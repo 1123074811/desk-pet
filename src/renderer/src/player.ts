@@ -1,4 +1,12 @@
-import type { Track } from '../../preload/index'
+interface Track {
+  path: string
+  title: string
+  artist: string
+  duration: number
+  /** 网易云歌曲 id，在线曲目专用 */
+  id?: number
+  online?: boolean
+}
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 
@@ -16,6 +24,7 @@ export interface MusicSink {
 
 export interface Player {
   togglePanel: () => void
+  hidePanel: () => void
   isPanelVisible: () => boolean
   getPanelRect: () => DOMRect | null
 }
@@ -73,6 +82,9 @@ export async function initPlayer(sink: MusicSink): Promise<Player> {
   const elVolume = $<HTMLInputElement>('volume')
   const elList = $<HTMLUListElement>('playlist')
   const elCount = $('track-count')
+  const elOnlineStatus = $('online-status')
+  const elSearchInput = $<HTMLInputElement>('search-input')
+  const elSearchResults = $<HTMLUListElement>('search-results')
 
   audio.volume = ((await api.storeGet<number>('volume')) ?? 70) / 100
   elVolume.value = String(Math.round(audio.volume * 100))
@@ -123,13 +135,16 @@ export async function initPlayer(sink: MusicSink): Promise<Player> {
   let lyrics: LyricLine[] = []
   let lyricIdx = -1
 
-  async function loadLyrics(audioPath: string): Promise<void> {
+  async function loadLyrics(t: Track): Promise<void> {
     lyrics = []
     lyricIdx = -1
     elLyric.textContent = ''
-    const bytes = await api.loadLyrics(audioPath)
-    if (bytes) {
-      lyrics = parseLrc(decodeLrc(bytes))
+    if (t.online && t.id) {
+      const text = await api.onlineLyric(t.id)
+      if (text) lyrics = parseLrc(text)
+    } else {
+      const bytes = await api.loadLyrics(t.path)
+      if (bytes) lyrics = parseLrc(decodeLrc(bytes))
     }
   }
 
@@ -188,15 +203,30 @@ export async function initPlayer(sink: MusicSink): Promise<Player> {
     })
   }
 
-  function load(autoplay: boolean): void {
+  let failStreak = 0
+
+  async function load(autoplay: boolean): Promise<void> {
     const t = tracks[index]
     if (!t) return
-    audio.src = `media://local/${encodeURIComponent(t.path)}`
+    if (t.online && t.id) {
+      // 在线播放地址有时效，每次播放重新解析；失败(VIP/下架)自动跳下一首
+      const url = await api.onlineUrl(t.id)
+      if (!url) {
+        elOnlineStatus.textContent = `《${t.title}》无法播放（可能是 VIP 曲目），已跳过`
+        failStreak++
+        if (failStreak < tracks.length) step(1)
+        return
+      }
+      audio.src = `media://remote/${encodeURIComponent(url)}`
+    } else {
+      audio.src = `media://local/${encodeURIComponent(t.path)}`
+    }
+    failStreak = 0
     if (autoplay) {
       audio.play().catch((err) => console.error('播放失败', err))
     }
     updateNowPlaying()
-    loadLyrics(t.path)
+    loadLyrics(t)
     api.storeSet('currentIndex', index)
   }
 
@@ -279,6 +309,60 @@ export async function initPlayer(sink: MusicSink): Promise<Player> {
     reportState()
   })
 
+  // ---------- Tab 切换 ----------
+  document.querySelectorAll<HTMLButtonElement>('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn))
+      for (const page of ['local', 'online', 'settings']) {
+        document.getElementById(`tab-${page}`)?.classList.toggle('hidden', page !== btn.dataset.tab)
+      }
+    })
+  })
+
+  // ---------- 在线搜索 ----------
+  async function doSearch(): Promise<void> {
+    const kw = elSearchInput.value.trim()
+    if (!kw) return
+    elOnlineStatus.textContent = '搜索中…'
+    elSearchResults.innerHTML = ''
+    const results = await api.onlineSearch(kw)
+    if (!results) {
+      elOnlineStatus.textContent = '搜索失败，请检查网络'
+      return
+    }
+    elOnlineStatus.textContent = results.length ? `${results.length} 个结果，点击播放` : '没有找到结果'
+    for (const r of results) {
+      const li = document.createElement('li')
+      li.textContent = `${r.title} - ${r.artist}`
+      li.title = li.textContent
+      li.addEventListener('click', () => {
+        const track: Track = {
+          path: `ncm:${r.id}`,
+          title: r.title,
+          artist: r.artist,
+          duration: r.duration,
+          id: r.id,
+          online: true
+        }
+        const existing = tracks.findIndex((t) => t.online && t.id === r.id)
+        if (existing >= 0) {
+          index = existing
+        } else {
+          tracks.splice(index + 1, 0, track)
+          index = Math.min(index + 1, tracks.length - 1)
+          api.storeSet('playlist', tracks)
+          renderList()
+        }
+        load(true)
+      })
+      elSearchResults.appendChild(li)
+    }
+  }
+  $('btn-search').addEventListener('click', doSearch)
+  elSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doSearch()
+  })
+
   // 托盘命令
   api.onPlayerCmd((cmd) => {
     switch (cmd.type) {
@@ -306,6 +390,7 @@ export async function initPlayer(sink: MusicSink): Promise<Player> {
 
   return {
     togglePanel: () => panel.classList.toggle('hidden'),
+    hidePanel: () => panel.classList.add('hidden'),
     isPanelVisible: () => !panel.classList.contains('hidden'),
     getPanelRect: () => (panel.classList.contains('hidden') ? null : panel.getBoundingClientRect())
   }

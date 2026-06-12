@@ -11,7 +11,7 @@
         <div id="cover" class="cover"></div>
         <div class="meta">
           <div id="track-title" class="title">未播放</div>
-          <div id="track-artist" class="artist">右下角导入音乐</div>
+          <div id="track-artist" class="artist">导入或在线搜索音乐</div>
         </div>
         <button id="btn-close-panel" class="icon-btn" title="收起">✕</button>
       </div>
@@ -26,11 +26,56 @@
         <button id="btn-next" class="icon-btn" title="下一首">⏭</button>
         <input id="volume" type="range" min="0" max="100" value="70" title="音量" />
       </div>
-      <ul id="playlist"></ul>
-      <div class="panel-footer">
-        <button id="btn-import" class="text-btn">导入文件夹</button>
-        <button id="btn-clear" class="text-btn">清空列表</button>
-        <span id="track-count" class="count"></span>
+      <div class="tabs">
+        <button class="tab active" data-tab="local">列表</button>
+        <button class="tab" data-tab="online">在线</button>
+        <button class="tab" data-tab="settings">设置</button>
+      </div>
+      <div id="tab-local" class="tab-page">
+        <ul id="playlist"></ul>
+        <div class="panel-footer">
+          <button id="btn-import" class="text-btn">导入文件夹</button>
+          <button id="btn-clear" class="text-btn">清空列表</button>
+          <span id="track-count" class="count"></span>
+        </div>
+      </div>
+      <div id="tab-online" class="tab-page hidden">
+        <div class="search-row">
+          <input id="search-input" placeholder="搜索歌曲 / 歌手…" />
+          <button id="btn-search" class="text-btn">搜索</button>
+        </div>
+        <ul id="search-results"></ul>
+        <div id="online-status" class="count"></div>
+      </div>
+      <div id="tab-settings" class="tab-page hidden">
+        <div class="form-grid">
+          <label>接口地址</label>
+          <input id="ai-baseurl" placeholder="https://api.deepseek.com/v1" />
+          <label>API Key</label>
+          <input id="ai-key" type="password" placeholder="已保存可留空" />
+          <label>模型</label>
+          <input id="ai-model" placeholder="deepseek-chat" />
+          <label>人设</label>
+          <textarea id="ai-persona" rows="3"></textarea>
+        </div>
+        <div class="panel-footer">
+          <button id="btn-save-ai" class="text-btn">保存 AI 设置</button>
+          <span id="ai-status" class="count"></span>
+        </div>
+        <div class="panel-footer">
+          <button id="btn-model-choose" class="text-btn">选择 Live2D 模型</button>
+          <button id="btn-model-reset" class="text-btn">恢复默认</button>
+        </div>
+        <div id="model-status" class="count"></div>
+      </div>
+    </div>
+    <div id="chatbox" class="hidden">
+      <div id="chat-bubble" class="hidden"></div>
+      <div class="chat-input-row">
+        <input id="chat-input" placeholder="和小桌说点什么…" />
+        <button id="btn-chat-send" class="text-btn">发送</button>
+        <button id="btn-chat-clear" class="icon-btn" title="清空记忆">🧹</button>
+        <button id="btn-chat-close" class="icon-btn" title="关闭">✕</button>
       </div>
     </div>
     <div id="lyric"></div>

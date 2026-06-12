@@ -38,9 +38,16 @@ export async function initPet(onTap: () => void): Promise<Pet> {
     resolution: window.devicePixelRatio || 1
   })
 
-  const model = await Live2DModel.from('models/haru/haru_greeter_t03.model3.json', {
-    autoInteract: false
-  })
+  const DEFAULT_MODEL = 'models/haru/haru_greeter_t03.model3.json'
+  let model: Live2DModel
+  const customPath = await window.petApi.modelGet()
+  try {
+    const url = customPath ? 'model://local/' + customPath.replace(/\\/g, '/') : DEFAULT_MODEL
+    model = await Live2DModel.from(url, { autoInteract: false })
+  } catch (err) {
+    console.error('自定义模型加载失败，回退默认模型', err)
+    model = await Live2DModel.from(DEFAULT_MODEL, { autoInteract: false })
+  }
 
   const scale = Math.min(MODEL_MAX_W / model.width, MODEL_MAX_H / model.height)
   model.scale.set(scale)
@@ -104,8 +111,22 @@ export async function initPet(onTap: () => void): Promise<Pet> {
     return x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height
   }
 
+  // 不同模型的动作组命名各异，做通用选择：优先 Tap 类，其次任意非 Idle 组
+  const settingsJson = model.internalModel.settings as unknown as {
+    motions?: Record<string, unknown[]>
+  }
+  const motionGroups = Object.keys(settingsJson.motions ?? {})
+  const tapGroups = motionGroups.filter((g) => /tap|touch|flick/i.test(g))
+  const actionGroups = tapGroups.length
+    ? tapGroups
+    : motionGroups.filter((g) => !/idle/i.test(g))
+
   function playTapMotion(): void {
-    model.motion('Tap')
+    if (actionGroups.length) {
+      model.motion(actionGroups[Math.floor(Math.random() * actionGroups.length)])
+    } else {
+      model.expression()
+    }
     onTap()
   }
 
