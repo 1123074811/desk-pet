@@ -185,7 +185,9 @@ function createWindow(): void {
         await new Promise((r) => setTimeout(r, 300))
       }
       const img = await win.webContents.capturePage()
-      await fsp.writeFile(join(app.getAppPath(), 'shot.png'), img.toPNG())
+      // 打包后 appPath 在只读 asar 内，支持用 PET_SHOT_FILE 指定输出位置
+      const shotPath = process.env.PET_SHOT_FILE || join(app.getAppPath(), 'shot.png')
+      await fsp.writeFile(shotPath, img.toPNG())
       console.log('shot saved')
     }, 6000)
   }

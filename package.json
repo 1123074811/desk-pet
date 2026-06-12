@@ -8,19 +8,50 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "gen:icon": "node scripts/gen-tray-icon.js"
+    "gen:icon": "node scripts/gen-tray-icon.js && node scripts/gen-app-icon.js",
+    "dist": "electron-vite build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.deskpet.musicpet",
+    "productName": "DeskPet",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**",
+      "resources/**",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "桌宠音乐播放器"
+    }
   },
   "dependencies": {
     "electron-store": "^8.2.0",
     "music-metadata": "^11.0.0",
-    "NeteaseCloudMusicApi": "^4.32.0",
-    "pixi-live2d-display": "^0.4.0",
-    "pixi.js": "^6.5.10"
+    "NeteaseCloudMusicApi": "^4.32.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "electron": "^33.2.0",
+    "electron-builder": "^26.15.2",
     "electron-vite": "^3.1.0",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10",
     "typescript": "^5.6.0",
     "vite": "^6.0.0"
   }
